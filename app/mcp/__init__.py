@@ -1,0 +1,1 @@
+"""MCP server and transport authentication context (Phase 11)."""

@@ -1,0 +1,23 @@
+# Example API key configuration (placeholders only — copy to api_keys.yaml for local use).
+# Never commit real production secrets.
+
+keys:
+  - id: hr-placeholder
+    key: "<replace-with-hr-api-key>"
+    team: hr
+    status: active
+
+  - id: finance-placeholder
+    key: "<replace-with-finance-api-key>"
+    team: finance
+    status: active
+
+  - id: general-placeholder
+    key: "<replace-with-general-api-key>"
+    team: general
+    status: active
+
+  - id: revoked-placeholder
+    key: "<replace-with-revoked-key>"
+    team: hr
+    status: revoked

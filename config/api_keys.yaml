@@ -1,0 +1,23 @@
+# Local development / assessment evaluation keys (not production secrets).
+# Copy from api_keys.yaml.example and replace placeholders for your environment.
+
+keys:
+  - id: hr-eval
+    key: hr_key
+    team: hr
+    status: active
+
+  - id: finance-eval
+    key: finance_key
+    team: finance
+    status: active
+
+  - id: general-eval
+    key: general_key
+    team: general
+    status: active
+
+  - id: revoked-eval
+    key: revoked_key
+    team: hr
+    status: revoked
