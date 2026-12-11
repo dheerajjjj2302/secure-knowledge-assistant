@@ -1,6 +1,6 @@
 # Architecture — Secure Knowledge Assistant
 
-Modular Python 3.12 system: **FastAPI** REST API, **LangGraph** agent, **Gemini** generation, **ChromaDB** + **sentence-transformers** retrieval/reranking, and **MCP** tools via the official Python MCP SDK. Shared domain services enforce **team authorization** at every data path.
+Modular Python 3.12 system: **FastAPI** REST API, **LangGraph** agent, local **Ollama** generation, **ChromaDB** + **sentence-transformers** retrieval/reranking, and **MCP** tools via the official Python MCP SDK. Shared domain services enforce **team authorization** at every data path.
 
 ---
 
@@ -51,7 +51,7 @@ flowchart TB
 
     subgraph agent [Agent Orchestration]
         LG[LangGraph Agent]
-        Gemini[Gemini API Client]
+        Ollama[Local Ollama]
     end
 
     subgraph rag [Retrieval]
@@ -85,7 +85,7 @@ flowchart TB
     MCP --> AuthZ
 
     LG --> Retriever
-    LG --> Gemini
+    LG --> Ollama
     Retriever --> AuthZ
     Retriever --> Chroma
     Retriever --> Rerank
@@ -110,11 +110,11 @@ flowchart TB
 | --- | --- | --- |
 | Authentication | `app/auth/api_keys.py` | Resolve key → `team`, handle revoked/invalid → 401 |
 | Authorization | `app/auth/authorization.py` | `visible_teams(team) → set`; enforce on all reads |
-| Ingestion | `app/ingest/` | Parse frontmatter, version rules, chunk, embed, upsert Chroma |
+| Ingestion | `app/ingestion/` | Parse frontmatter, version rules, chunk, embed, upsert Chroma |
 | Retrieval | `app/retrieval/` | Filtered vector search, rerank, section fetch by id |
 | Agent | `app/agent/graph.py` | LangGraph workflow: route, grade, rewrite×1, answer/refuse |
-| LLM | `app/llm/gemini.py` | Grounded generation via **`google-genai`** client |
-| MCP | `app/mcp/server.py`, `app/mcp/auth_context.py` | Three tools; team from **transport auth context** only |
+| LLM | `app/llm/ollama_provider.py` | Grounded generation via local **Ollama** |
+| MCP | `app/mcp_server/` | Three tools; team from **transport auth context** only |
 | API | `app/api/routes.py` | `POST /ask`, health |
 | Audit | `app/audit/logger.py` | Structured logs, redaction |
 | Evaluation | `scripts/eval/` | Run answer key tests offline (never ingest key file) |
@@ -154,7 +154,7 @@ flowchart TD
 | --- | --- |
 | `route_question` | Deterministic intent: `search`, `list_sources`, `get_document_section`, `unsupported` |
 | `retrieve` | `search_knowledge(current_query, principal)` — ACL filters only |
-| `grade_evidence` | Gemini grader JSON; `supporting_evidence_ids` must ⊆ retrieved chunk IDs |
+| `grade_evidence` | Ollama grader JSON; `supporting_evidence_ids` must ⊆ retrieved chunk IDs |
 | `rewrite_query` | At most **once** (`rewrite_count`); sanitized rewrite (no team/privilege tokens) |
 | `generate_answer` | Phase 8 `generate_grounded_answer(original_query, graded evidence)` |
 | `refuse` | `REFUSAL_MESSAGE`, no citations |
@@ -225,7 +225,7 @@ Team principal is resolved **once per MCP session** from authenticated transport
 - Stdio MCP: API key in server env (`MCP_API_KEY`) or client-injected init that the server validates
 - SSE/HTTP MCP: `Authorization` header or equivalent validated at connection time
 
-The resolved `principal_team` is stored in `app/mcp/auth_context.py` (contextvar or session object) for the life of the connection.
+The resolved principal is stored in `app/auth/context.py` for the life of the request. `app/mcp_server/auth.py` sets it from the `X-API-Key` header.
 
 **Forbidden:** accepting `team`, `api_key`, `role`, or `impersonate` fields in tool argument schemas. Tool handlers read team **only** from auth context.
 
@@ -301,7 +301,7 @@ Volumes:
 
 Environment:
 
-- `GEMINI_API_KEY`
+- `OLLAMA_BASE_URL`, `OLLAMA_MODEL_NAME` (default `llama3.2:latest`)
 - `CHROMA_HOST`, `CHROMA_PORT`, `CHROMA_COLLECTION` (default `knowledge_prod`)
 - `DOCS_PATH`
 - `API_KEYS_CONFIG` or env-based key map
@@ -321,13 +321,16 @@ secure-knowledge-assistant/
 ├── docs/
 │   ├── REQUIREMENTS_ANALYSIS.md
 │   ├── ARCHITECTURE.md
-│   ├── IMPLEMENTATION_PLAN.md
+│   ├── EVALUATION_REPORT.md
 │   └── SECURITY_DESIGN.md
-├── sample_docs/              # provided corpus (read-only mount)
+├── C2 Level _ Assessment/sample_docs/
 ├── scripts/
 │   ├── ingest.py
+│   ├── index_knowledge.py
 │   └── eval/
 │       ├── run_qa_suite.py
+│       ├── run_retrieval_suite.py
+│       ├── run_chunk_experiment.py
 │       └── run_security_attacks.py
 ├── tests/
 │   ├── unit/
@@ -337,12 +340,12 @@ secure-knowledge-assistant/
     ├── config.py
     ├── auth/
     ├── audit/
-    ├── ingest/
+    ├── ingestion/
     ├── retrieval/
     ├── llm/
     ├── agent/
     ├── api/
-    └── mcp/
+    └── mcp_server/
 ```
 
 ---
@@ -354,7 +357,7 @@ secure-knowledge-assistant/
 | Runtime | Python 3.12 |
 | HTTP | FastAPI + Uvicorn |
 | Agent | LangGraph |
-| LLM | Google Gemini via **`google-genai`** SDK |
+| LLM | Local **Ollama** chat API |
 | Vectors | ChromaDB **server** (Docker service) + Python client |
 | Embeddings | sentence-transformers bi-encoder |
 | Rerank | sentence-transformers cross-encoder |

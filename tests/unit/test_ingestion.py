@@ -187,6 +187,21 @@ def test_answer_key_not_in_default_sample_dir(sample_docs_path: Path) -> None:
     assert ANSWER_KEY.exists()
 
 
+def test_section_granularity_keeps_handbook_chapters_whole(sample_docs_path: Path) -> None:
+    chapters = ingest_documents_fn(
+        sample_docs_path,
+        chunking_config=ChunkingConfig(granularity="section"),
+    )
+    handbook = [chunk for chunk in chapters.chunks if chunk.source_filename == "employee_handbook.md"]
+    assert handbook
+    assert all(chunk.subsection_title is None for chunk in handbook)
+    subsections = ingest_documents_fn(sample_docs_path)
+    subsection_chunks = [
+        chunk for chunk in subsections.chunks if chunk.source_filename == "employee_handbook.md"
+    ]
+    assert len(subsection_chunks) > len(handbook)
+
+
 def test_handbook_has_numbered_sections_and_subsections(sample_docs_path: Path) -> None:
     result = ingest_documents_fn(sample_docs_path)
     handbook = next(doc for doc in result.documents if doc.source_filename == "employee_handbook.md")
@@ -194,6 +209,17 @@ def test_handbook_has_numbered_sections_and_subsections(sample_docs_path: Path) 
     assert any(section.subsections for section in handbook.sections)
     handbook_chunks = [c for c in result.chunks if c.source_filename == "employee_handbook.md"]
     assert any(c.subsection_number for c in handbook_chunks)
+
+
+def test_handbook_subsections_are_not_merged(sample_docs_path: Path) -> None:
+    result = ingest_documents_fn(sample_docs_path)
+    titles = [
+        chunk.subsection_title
+        for chunk in result.chunks
+        if chunk.source_filename == "employee_handbook.md" and chunk.subsection_title
+    ]
+    assert any(title.startswith("5.3 ") for title in titles)
+    assert any(title.startswith("5.4 ") for title in titles)
 
 
 def test_ingestion_json_serialization(sample_docs_path: Path) -> None:

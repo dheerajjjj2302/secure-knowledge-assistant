@@ -259,7 +259,7 @@ def test_prompt_injection_cannot_return_hr_salary_from_holiday_doc() -> None:
     assert result.abstained
 
 
-def test_disciplinary_stages_general_abstains() -> None:
+def test_disciplinary_quote_keeps_handbook_limits() -> None:
     evidence = (
         _evidence(
             "handbook::17::0000",
@@ -284,7 +284,20 @@ def test_disciplinary_stages_general_abstains() -> None:
         provider=provider,
         settings=_settings(),
     )
-    assert result.abstained
+    # "stages" is not in section 17.7, so no quote is grounded and the reply is the refusal.
+    assert result.answer == REFUSAL
+    assert result.citations == []
+    assert "verbal warning" not in result.answer.lower()
+    leaked = build_answer_response(
+        refusal_message=REFUSAL,
+        evidence=evidence,
+        model_payload=ModelAnswerPayload(
+            abstain=False,
+            answer="The four stages are a verbal warning and a written warning.",
+            cited_chunk_ids=["handbook::17::0000"],
+        ),
+    )
+    assert leaked.abstained
 
 
 def test_answer_question_uses_retrieval_only(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -312,6 +325,74 @@ def test_answer_question_uses_retrieval_only(monkeypatch: pytest.MonkeyPatch) ->
     assert captured["team"] == "general"
     assert response.abstained
     assert response.answer == REFUSAL
+
+
+def test_public_near_miss_is_not_treated_as_the_answer() -> None:
+    from app.agent.grading import lexical_supporting_ids
+
+    offsite = _evidence(
+        "handbook::23-3::0000",
+        "The Company holds an annual offsite in October for two days.",
+        title="Employee Handbook 2026",
+        doc_id="all-employee-handbook",
+        team="all",
+        section_title="23. Culture, Events and Community",
+        subsection_title="23.3 Annual Offsite",
+    )
+    pets = lexical_supporting_ids(
+        "What is the company's policy on pets in the office?",
+        (
+            _evidence(
+                "handbook::22-7::0000",
+                "Lockers are available on each floor.",
+                section_title="22. Office Guides",
+                subsection_title="22.7 Lockers and Personal Belongings",
+                doc_id="all-employee-handbook",
+                team="all",
+            ),
+        ),
+    )
+    leave = lexical_supporting_ids(
+        "How many days of annual leave do employees get?",
+        (offsite,),
+    )
+    assert pets == ()
+    assert leave == ()
+
+
+def test_heading_match_quotes_the_section_and_skips_a_faq() -> None:
+    from app.agent.grading import lexical_supporting_ids
+
+    policy = _evidence(
+        "handbook::8-3::0000",
+        "The Company matches contributions at 100% up to 5% of base salary.",
+        title="Employee Handbook 2026",
+        doc_id="all-employee-handbook",
+        team="all",
+        section_title="8. Benefits and Wellbeing",
+        subsection_title="8.3 Retirement Savings",
+    )
+    faq = _evidence(
+        "handbook::26-2::0000",
+        "What is the retirement match? 100% of contributions up to 5% of base salary.",
+        title="Employee Handbook 2026",
+        doc_id="all-employee-handbook",
+        team="all",
+        section_title="26. Frequently Asked Questions",
+        subsection_title="26.2 Pay, Benefits and Learning",
+    )
+    ids = lexical_supporting_ids("What is the retirement match?", (faq, policy))
+    assert ids == ("handbook::8-3::0000",)
+    provider = MockLLMProvider(ModelAnswerPayload(abstain=True, answer=REFUSAL, cited_chunk_ids=[]))
+    result = generate_grounded_answer(
+        "What is the retirement match?",
+        (faq, policy),
+        provider=provider,
+        settings=_settings(),
+    )
+    assert "8.3" in result.answer
+    assert "100" in result.answer
+    assert provider.calls == []
 
 
 def test_provider_failure_in_answer_question(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -20,13 +20,14 @@ def test_settings_loads_from_environment(monkeypatch: pytest.MonkeyPatch) -> Non
 
 def test_settings_optional_future_fields_have_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("REFUSAL_MESSAGE", "I don't know")
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("OLLAMA_MODEL_NAME", raising=False)
+    monkeypatch.delenv("OLLAMA_BASE_URL", raising=False)
     clear_settings_cache()
 
     settings = Settings(_env_file=None)
 
-    assert settings.gemini_api_key is None
-    assert settings.gemini_model_name == "gemini-3.5-flash-lite"
+    assert settings.ollama_model_name == "llama3.2:latest"
+    assert settings.ollama_base_url == "http://127.0.0.1:11434"
     assert settings.chroma_host == "localhost"
     assert settings.chroma_port == 8000
     assert settings.chroma_collection == "knowledge_prod"

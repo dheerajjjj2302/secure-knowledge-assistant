@@ -1,0 +1,94 @@
+# One-command stack: Chroma, one-shot ingest, REST API, and MCP.
+# The answer model stays on the host via Ollama (OLLAMA_BASE_URL).
+# First start downloads the local embedding and reranker weights into hf_cache.
+
+services:
+  chroma:
+    image: chromadb/chroma:1.5.9
+    ports:
+      - "8000:8000"
+    environment:
+      IS_PERSISTENT: "TRUE"
+      PERSIST_DIRECTORY: /data
+      ANONYMIZED_TELEMETRY: "FALSE"
+    volumes:
+      - chroma_data:/data
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urls=('http://127.0.0.1:8000/api/v2/heartbeat','http://127.0.0.1:8000/api/v1/heartbeat');\nimport sys\n\nfor url in urls:\n    try:\n        urllib.request.urlopen(url, timeout=3)\n    except Exception:\n        continue\n    sys.exit(0)\nsys.exit(1)",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  ingest:
+    build: .
+    depends_on:
+      chroma:
+        condition: service_healthy
+    environment: &app_env
+      REFUSAL_MESSAGE: I don't know
+      DOCS_PATH: /data/docs
+      CHROMA_HOST: chroma
+      CHROMA_PORT: "8000"
+      CHROMA_COLLECTION: knowledge_prod
+      API_KEYS_CONFIG: config/api_keys.yaml
+      OLLAMA_BASE_URL: http://host.docker.internal:11434
+      OLLAMA_MODEL_NAME: llama3.2:latest
+      HF_HOME: /cache/huggingface
+      SENTENCE_TRANSFORMERS_HOME: /cache/sentence-transformers
+      TOKENIZERS_PARALLELISM: "false"
+    volumes:
+      - "./C2 Level _ Assessment/sample_docs:/data/docs:ro"
+      - "./config/api_keys.yaml:/app/config/api_keys.yaml:ro"
+      - hf_cache:/cache
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    command: ["python", "scripts/index_knowledge.py"]
+    restart: "no"
+
+  api:
+    build: .
+    depends_on:
+      chroma:
+        condition: service_healthy
+      ingest:
+        condition: service_completed_successfully
+    ports:
+      - "8080:8080"
+    environment:
+      <<: *app_env
+    volumes:
+      - "./config/api_keys.yaml:/app/config/api_keys.yaml:ro"
+      - hf_cache:/cache
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  mcp:
+    build: .
+    depends_on:
+      chroma:
+        condition: service_healthy
+      ingest:
+        condition: service_completed_successfully
+    ports:
+      - "8081:8081"
+    environment:
+      <<: *app_env
+      MCP_HOST: 0.0.0.0
+      MCP_PORT: "8081"
+    volumes:
+      - "./config/api_keys.yaml:/app/config/api_keys.yaml:ro"
+      - hf_cache:/cache
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    command: ["python", "-m", "app.mcp_server.server"]
+
+volumes:
+  chroma_data:
+  hf_cache:

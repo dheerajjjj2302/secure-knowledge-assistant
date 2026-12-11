@@ -30,7 +30,7 @@ def make_nodes(deps: AgentDependencies, settings: Settings | None = None):
         principal = principal_from_state(state)
         query = state.get("current_query") or state.get("original_query", "")
         try:
-            result = deps.search_fn(query, principal, settings=settings)
+            result = deps.search_fn(query, principal, settings=settings, top_k=8)
             evidence = list(result.evidence)
         except Exception as exc:
             _logger.exception("Agent retrieval failed")
@@ -149,4 +149,5 @@ def _selected_evidence(state: AgentState) -> tuple[EvidenceItem, ...]:
     allowed = set(state.get("supporting_evidence_ids") or [])
     if not allowed:
         return ()
-    return tuple(item for item in evidence if item.chunk_id in allowed)
+    chosen = tuple(item for item in evidence if item.chunk_id in allowed)
+    return chosen[:2]

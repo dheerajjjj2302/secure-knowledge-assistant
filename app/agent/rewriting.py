@@ -5,9 +5,10 @@ from __future__ import annotations
 import json
 import logging
 import re
-from typing import Any, Protocol
+from typing import Protocol
 
 from app.agent.prompts import REWRITE_JSON_SCHEMA, REWRITE_SYSTEM_INSTRUCTION
+from app.llm.ollama_client import OllamaClient
 
 _logger = logging.getLogger(__name__)
 
@@ -32,37 +33,29 @@ def sanitize_rewritten_query(original_query: str, rewritten: str) -> str:
     return candidate
 
 
-class GeminiQueryRewriter:
-    def __init__(self, client: Any, *, model_name: str, timeout_seconds: float = 60.0) -> None:
+class OllamaQueryRewriter:
+    """One-shot search-query rewriter backed by a local Ollama model."""
+
+    def __init__(self, client: OllamaClient) -> None:
         self._client = client
-        self._model_name = model_name
-        self._timeout_seconds = timeout_seconds
 
     def rewrite(self, *, original_query: str, current_query: str) -> str:
-        from google.genai import types
-
         user_prompt = (
             f"Original employee question:\n{original_query}\n\n"
             f"Current search query:\n{current_query}\n\n"
             "Rewrite the search query only."
         )
         try:
-            response = self._client.models.generate_content(
-                model=self._model_name,
-                contents=user_prompt,
-                config=types.GenerateContentConfig(
-                    system_instruction=REWRITE_SYSTEM_INSTRUCTION,
-                    temperature=0.2,
-                    response_mime_type="application/json",
-                    response_json_schema=REWRITE_JSON_SCHEMA,
-                    http_options=types.HttpOptions(timeout=int(self._timeout_seconds * 1000)),
-                ),
+            raw = self._client.complete(
+                system=REWRITE_SYSTEM_INSTRUCTION,
+                user=user_prompt,
+                schema=REWRITE_JSON_SCHEMA,
+                temperature=0.2,
             )
         except Exception as exc:
             _logger.exception("Query rewrite failed")
             raise RuntimeError("Query rewrite failed") from exc
 
-        raw = getattr(response, "text", "") or ""
         text = raw.strip()
         if text.startswith("```"):
             text = re.sub(r"^```(?:json)?\s*", "", text)

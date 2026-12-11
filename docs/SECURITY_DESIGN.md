@@ -17,7 +17,7 @@ This design satisfies assessment rules (**server-side access control**, **generi
 | Key exposure | Keys in logs or repo | Full account takeover |
 | Timing/status oracle | Forbidden faster than missing | Enumerate protected resources |
 
-**Out of scope:** DDoS, binary exploitation, compromising Gemini/Chroma hosts (assume trusted deployment).
+**Out of scope:** DDoS, binary exploitation, compromising the Ollama or Chroma hosts (assume trusted deployment).
 
 ---
 
@@ -282,7 +282,7 @@ One log entry per call (evaluation Part F).
 
 ## Prompt injection & LLM supply chain
 
-- Gemini API key only on server; clients never see it. Use **`google-genai`** server-side.
+- The Ollama server is local. Clients never receive the model endpoint credentials, prompts, or retrieved text from documents they cannot access.
 - Do not send entire handbook + HR corpus in one prompt without need; use top-k chunks to limit injection surface.
 - Temperature low for factual QA.
 

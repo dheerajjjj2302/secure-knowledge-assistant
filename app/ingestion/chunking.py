@@ -30,7 +30,10 @@ def build_chunks(document: ParsedDocument, config: ChunkingConfig) -> list[Docum
         if not content.strip():
             continue
         section_slug = slugify(section_title)
-        section_chunks = _chunk_section_text_with_subsections(content, config)
+        if config.granularity == "section":
+            section_chunks = [(0, content, None)]
+        else:
+            section_chunks = _chunk_section_text_with_subsections(content, config)
 
         for index, piece, subsection_title in section_chunks:
             subsection_number = _extract_number(subsection_title) if subsection_title else None
@@ -104,6 +107,8 @@ def _chunk_section_text_with_subsections(
 
     for block in blocks:
         block_subsection = _subsection_heading_from_block(block)
+        if block_subsection and current:
+            flush_chunk()
         if block_subsection:
             active_subsection = block_subsection
 

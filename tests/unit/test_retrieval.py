@@ -123,6 +123,27 @@ def test_candidate_metadata_preserved() -> None:
     assert item.vector_distance is not None
 
 
+def test_heading_overlap_outranks_a_higher_rerank_score() -> None:
+    client = FakeClient()
+    repo = VectorStoreRepository(client, "knowledge_prod")  # type: ignore[arg-type]
+    specific = _chunk("specific::0000", "Work from another country for 20 days.").model_copy(
+        update={"subsection_title": "5.3 Working from Another Location"}
+    )
+    nearby = _chunk("nearby::0000", "Teams are in the office three days a week.").model_copy(
+        update={"subsection_title": "5.1 Our Hybrid Model"}
+    )
+    repo.upsert_chunks([specific, nearby], [[1.0, 0.0, 0.0], [0.9, 0.1, 0.0]])
+    result = search_knowledge(
+        "Can I work from another country?",
+        Principal(team="general", key_id="g"),
+        embedding_service=_embed(),
+        repository=repo,
+        reranker=RerankerService("fake", enabled=True, model=_FakeCrossEncoder()),
+        settings=_settings(retrieval_final_top_k=1),
+    )
+    assert result.evidence[0].chunk_id == "specific::0000"
+
+
 def test_reranker_reorders_candidates() -> None:
     repo = _repo_with_chunks()
     result = search_knowledge(

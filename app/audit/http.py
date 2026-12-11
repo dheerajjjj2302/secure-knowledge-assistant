@@ -11,6 +11,7 @@ from app.auth.models import Principal
 
 _EXEMPT_PATHS = frozenset(
     {
+        "/",
         "/health",
         "/docs",
         "/redoc",
