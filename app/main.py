@@ -1,8 +1,10 @@
 """FastAPI application entrypoint."""
 
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.responses import FileResponse
 
 from app.api.ask import router as ask_router
 from app.api.routes import router
@@ -38,4 +40,11 @@ def create_app() -> FastAPI:
     app.include_router(router)
     app.include_router(ask_router)
     register_exception_handlers(app)
+
+    demo_page = Path(__file__).resolve().parent / "static" / "index.html"
+
+    @app.get("/", include_in_schema=False)
+    def demo_ui() -> FileResponse:
+        return FileResponse(demo_page)
+
     return app

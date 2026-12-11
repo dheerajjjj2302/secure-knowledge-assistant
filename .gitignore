@@ -12,5 +12,6 @@ build/
 chroma_data/
 .chroma-data/
 logs/
+reports/
 *.log
 .uv/

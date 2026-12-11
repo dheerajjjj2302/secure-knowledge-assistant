@@ -3,12 +3,12 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    """Application settings. Extend here as later phases add Gemini, Chroma, and auth."""
+    """Application settings loaded from the environment and an optional `.env` file."""
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -28,12 +28,33 @@ class Settings(BaseSettings):
         validation_alias="DOCS_PATH",
     )
 
-    # Reserved for later phases (optional in Phase 1)
-    gemini_api_key: str | None = Field(default=None, validation_alias="GEMINI_API_KEY")
-    gemini_model_name: str = Field(default="gemini-3.5-flash-lite", validation_alias="GEMINI_MODEL_NAME")
-    gemini_temperature: float = Field(default=0.1, ge=0.0, le=2.0, validation_alias="GEMINI_TEMPERATURE")
-    gemini_max_output_tokens: int = Field(default=1024, ge=64, validation_alias="GEMINI_MAX_OUTPUT_TOKENS")
-    gemini_timeout_seconds: float = Field(default=60.0, gt=0, validation_alias="GEMINI_TIMEOUT_SECONDS")
+    # Local Ollama (answers, grading, and query rewrite)
+    ollama_base_url: str = Field(
+        default="http://127.0.0.1:11434",
+        validation_alias="OLLAMA_BASE_URL",
+    )
+    ollama_model_name: str = Field(
+        default="llama3.2:latest",
+        validation_alias="OLLAMA_MODEL_NAME",
+    )
+    ollama_temperature: float = Field(
+        default=0.1,
+        ge=0.0,
+        le=2.0,
+        validation_alias="OLLAMA_TEMPERATURE",
+    )
+    ollama_max_output_tokens: int = Field(
+        default=1024,
+        ge=64,
+        validation_alias="OLLAMA_MAX_OUTPUT_TOKENS",
+    )
+    ollama_timeout_seconds: float = Field(
+        default=180.0,
+        gt=0,
+        validation_alias="OLLAMA_TIMEOUT_SECONDS",
+    )
+    ollama_keep_alive: str = Field(default="10m", validation_alias="OLLAMA_KEEP_ALIVE")
+
     chroma_host: str = Field(default="localhost", validation_alias="CHROMA_HOST")
     chroma_port: int = Field(default=8000, validation_alias="CHROMA_PORT")
     chroma_collection: str = Field(
@@ -48,7 +69,7 @@ class Settings(BaseSettings):
     )
     embedding_batch_size: int = Field(default=32, ge=1, validation_alias="EMBEDDING_BATCH_SIZE")
 
-    retrieval_candidate_top_k: int = Field(default=20, ge=1, validation_alias="RETRIEVAL_CANDIDATE_TOP_K")
+    retrieval_candidate_top_k: int = Field(default=200, ge=1, validation_alias="RETRIEVAL_CANDIDATE_TOP_K")
     retrieval_final_top_k: int = Field(default=5, ge=1, validation_alias="RETRIEVAL_FINAL_TOP_K")
     reranker_enabled: bool = Field(default=True, validation_alias="RERANKER_ENABLED")
     reranker_model_name: str = Field(
@@ -80,6 +101,13 @@ class Settings(BaseSettings):
     ingest_target_tokens: int = Field(default=450, validation_alias="INGEST_TARGET_TOKENS")
     ingest_overlap_tokens: int = Field(default=50, validation_alias="INGEST_OVERLAP_TOKENS")
     ingest_tokens_per_word: float = Field(default=1.33, validation_alias="INGEST_TOKENS_PER_WORD")
+
+    @field_validator("ollama_base_url", mode="before")
+    @classmethod
+    def _normalize_ollama_base_url(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip().rstrip("/")
+        return value
 
     @property
     def expose_openapi(self) -> bool:

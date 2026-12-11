@@ -16,14 +16,15 @@ class ChunkingConfig(BaseModel):
     """
     Token-oriented chunking settings.
 
-    Token counts are **estimated** as ``ceil(word_count * tokens_per_word)`` because
-    Phase 4 does not embed text yet. Default ``tokens_per_word=1.33`` approximates
-    English prose (~0.75 words per token).
+    Token counts are **estimated** as ``ceil(word_count * tokens_per_word)``.
+    ``granularity="subsection"`` is the production index (``###`` chunks).
+    ``granularity="section"`` keeps each ``##`` chapter whole for the Part G comparison.
     """
 
     target_tokens: int = Field(default=450, ge=50)
     overlap_tokens: int = Field(default=50, ge=0)
     tokens_per_word: float = Field(default=1.33, gt=0)
+    granularity: Literal["subsection", "section"] = "subsection"
 
 
 class DocumentMetadata(BaseModel):

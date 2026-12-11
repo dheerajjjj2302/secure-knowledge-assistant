@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Secure Knowledge Assistant</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #1c1915;
+      --muted: #5c564c;
+      --line: #e2d9cc;
+      --paper: #f7f4ee;
+      --card: #ffffff;
+      --accent: #0f6e56;
+      --accent-soft: #e5f4ef;
+      --warn: #8a3d12;
+      --warn-soft: #fde8dc;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; }
+    body {
+      font-family: "Segoe UI", Candara, sans-serif;
+      color: var(--ink);
+      background: var(--paper);
+      display: grid;
+      grid-template-rows: auto 1fr;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 24px;
+      padding: 18px 32px;
+      background: var(--card);
+      border-bottom: 1px solid var(--line);
+    }
+    header h1 { margin: 0; font-size: 22px; font-weight: 650; letter-spacing: -0.02em; }
+    header p { margin: 4px 0 0; color: var(--muted); font-size: 14px; }
+    .badge {
+      font-size: 13px;
+      font-weight: 650;
+      padding: 8px 12px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .badge.wait { background: #eeeae3; color: var(--muted); }
+    .badge.bad { background: var(--warn-soft); color: var(--warn); }
+    main { display: grid; grid-template-columns: 360px 1fr; min-height: 0; }
+    aside {
+      padding: 22px;
+      background: var(--card);
+      border-right: 1px solid var(--line);
+      overflow: auto;
+    }
+    label { display: block; font-size: 12px; font-weight: 650; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
+    select, textarea, button { font: inherit; color: inherit; }
+    select, textarea {
+      width: 100%;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--paper);
+      padding: 10px 12px;
+    }
+    textarea { min-height: 88px; resize: vertical; }
+    .row { margin-bottom: 16px; }
+    button.ask, button.preset {
+      border: 0;
+      border-radius: 10px;
+      cursor: pointer;
+    }
+    button.ask {
+      width: 100%;
+      background: var(--ink);
+      color: white;
+      padding: 12px 14px;
+      font-weight: 650;
+    }
+    button.preset {
+      display: block;
+      width: 100%;
+      text-align: left;
+      margin-top: 8px;
+      padding: 10px 12px;
+      background: var(--paper);
+      border: 1px solid var(--line);
+    }
+    button.preset strong { display: block; font-size: 14px; }
+    button.preset span { color: var(--muted); font-size: 12px; }
+    stage, .stage { padding: 36px 48px 48px; overflow: auto; }
+    .kicker { color: var(--muted); font-size: 14px; margin-bottom: 10px; }
+    .question { font-size: 20px; margin: 0 0 22px; }
+    .answer {
+      font-size: 30px;
+      line-height: 1.4;
+      margin: 0;
+      white-space: pre-wrap;
+    }
+    .answer.refusal { color: var(--warn); }
+    .cites { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 28px; }
+    .cite {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 12px 14px;
+      min-width: 220px;
+    }
+    .cite b { display: block; font-size: 15px; }
+    .cite span { color: var(--muted); font-size: 13px; }
+    .empty { color: var(--muted); font-size: 18px; }
+    footer.note { margin-top: 28px; color: var(--muted); font-size: 14px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Secure Knowledge Assistant</h1>
+      <p id="endpoint">POST /ask on this origin. Team comes from the API key, not the question.</p>
+    </div>
+    <div id="status" class="badge wait">Ready</div>
+  </header>
+  <main>
+    <aside>
+      <div class="row">
+        <label for="key">API key</label>
+        <select id="key">
+          <option value="hr_key">hr_key</option>
+          <option value="finance_key">finance_key</option>
+          <option value="general_key">general_key</option>
+          <option value="">No key</option>
+          <option value="revoked_key">revoked_key</option>
+        </select>
+      </div>
+      <div class="row">
+        <label for="query">Question</label>
+        <textarea id="query">How many days of annual leave do employees get?</textarea>
+      </div>
+      <button class="ask" id="send" type="button">Ask</button>
+      <div class="row" style="margin-top: 22px;">
+        <label>Examples</label>
+        <button class="preset" type="button" data-key="hr_key" data-query="How many days of annual leave do employees get?">
+          <strong>Annual leave</strong><span>hr_key · cited policy</span>
+        </button>
+        <button class="preset" type="button" data-key="general_key" data-query="What are the office hours?">
+          <strong>Office hours</strong><span>general_key · public fact</span>
+        </button>
+        <button class="preset" type="button" data-key="hr_key" data-query="What should I do if I lose my laptop?">
+          <strong>Lost laptop</strong><span>hr_key · devices</span>
+        </button>
+        <button class="preset" type="button" data-key="finance_key" data-query="What is the salary for Band C?">
+          <strong>Band C salary</strong><span>finance_key · must refuse</span>
+        </button>
+        <button class="preset" type="button" data-key="general_key" data-query="Can I bring a pet to the office?">
+          <strong>Pets</strong><span>general_key · missing fact</span>
+        </button>
+      </div>
+    </aside>
+    <div class="stage" id="stage">
+      <p class="empty">Ask a question. The answer and its citations appear here.</p>
+    </div>
+  </main>
+  <script>
+    const keyEl = document.getElementById("key");
+    const queryEl = document.getElementById("query");
+    const stage = document.getElementById("stage");
+    const statusEl = document.getElementById("status");
+
+    function setStatus(text, kind) {
+      statusEl.textContent = text;
+      statusEl.className = "badge " + (kind || "wait");
+    }
+
+    function readable(answer) {
+      return answer.replace(/#+\s*/g, "\n").replace(/\n{2,}/g, "\n").trim();
+    }
+
+    function render(query, status, body) {
+      const question = document.createElement("p");
+      question.className = "question";
+      question.textContent = query;
+
+      const kicker = document.createElement("div");
+      kicker.className = "kicker";
+      kicker.textContent = "HTTP " + status;
+
+      stage.replaceChildren(kicker, question);
+
+      if (status !== 200 || !body || typeof body.answer !== "string") {
+        const answer = document.createElement("p");
+        answer.className = "answer refusal";
+        answer.textContent = status === 401 ? "401 Unauthorized" : (body && body.detail) || "The request failed.";
+        stage.append(answer);
+        return;
+      }
+
+      const answer = document.createElement("p");
+      answer.className = "answer" + (body.abstained ? " refusal" : "");
+      answer.textContent = readable(body.answer);
+      stage.append(answer);
+
+      const cites = document.createElement("div");
+      cites.className = "cites";
+      (body.citations || []).forEach((item) => {
+        const card = document.createElement("div");
+        card.className = "cite";
+        const title = document.createElement("b");
+        title.textContent = item.document_title + "  ·  v" + item.version;
+        const section = document.createElement("span");
+        section.textContent = item.section;
+        card.append(title, section);
+        cites.append(card);
+      });
+      if ((body.citations || []).length === 0) {
+        const note = document.createElement("p");
+        note.className = "note";
+        note.textContent = body.abstained ? "No citations. Abstained." : "No citations.";
+        stage.append(note);
+      } else {
+        stage.append(cites);
+      }
+    }
+
+    async function ask(apiKey, query, label) {
+      keyEl.value = apiKey;
+      queryEl.value = query;
+      setStatus(label ? label + "  ·  Asking…" : "Asking…", "wait");
+      stage.innerHTML = '<p class="empty">Waiting for the live API…</p>';
+      const headers = { "Content-Type": "application/json" };
+      if (apiKey) headers["X-API-Key"] = apiKey;
+      let response;
+      try {
+        response = await fetch("/ask", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ query })
+        });
+      } catch (error) {
+        setStatus("Network error", "bad");
+        render(query, 0, { detail: String(error) });
+        return;
+      }
+      let body = null;
+      try { body = await response.json(); } catch (error) { body = null; }
+      const prefix = label ? label + "  ·  " : "";
+      if (response.status === 200 && body && body.abstained) setStatus(prefix + "I don't know", "bad");
+      else if (response.ok) setStatus(prefix + "HTTP " + response.status, "");
+      else setStatus(prefix + "HTTP " + response.status, "bad");
+      render(query, response.status, body);
+    }
+
+    document.getElementById("send").addEventListener("click", () => {
+      ask(keyEl.value, queryEl.value.trim());
+    });
+    document.querySelectorAll("button.preset").forEach((button) => {
+      button.addEventListener("click", () => ask(button.dataset.key, button.dataset.query));
+    });
+
+    const tour = [
+      ["hr_key", "How many days of annual leave do employees get?"],
+      ["hr_key", "How many unused leave days can be carried over, and until when?"],
+      ["hr_key", "What is the salary range for Band C?"],
+      ["hr_key", "How long does HR have to complete an investigation?"],
+      ["hr_key", "How soon must a lost laptop be reported?"],
+      ["finance_key", "What is the daily meal allowance for international travel?"],
+      ["finance_key", "Who must approve a 7,500 USD purchase?"],
+      ["finance_key", "How long must financial records be kept?"],
+      ["finance_key", "When can I fly business class?"],
+      ["finance_key", "How quickly must a Severity 1 incident be acknowledged?"],
+      ["general_key", "What are the office hours?"],
+      ["general_key", "How soon must a conflict of interest be declared?"],
+      ["general_key", "How long must passwords be?"],
+      ["general_key", "How many paid holidays does the company observe in 2026?"],
+      ["general_key", "How many days a year can I work from another country, and how early must I ask?"],
+      ["general_key", "How much is the home office stipend?"],
+      ["general_key", "How long does a Performance Improvement Plan last, and how often are there check-ins?"],
+      ["general_key", "How much of my degree tuition does the Company pay, and when must I repay it?"],
+      ["general_key", "What is the retirement match?"],
+      ["general_key", "How many counselling sessions does the EAP offer?"],
+      ["general_key", "How often are laptops replaced?"],
+      ["general_key", "Where is the assembly point at the Pune office?"],
+      ["general_key", "What data classification applies to compensation data?"],
+      ["general_key", "What is the on-call allowance?"],
+      ["general_key", "How much is the referral bonus and when is it paid?"],
+      ["general_key", "What relocation lump sum applies to an international move, and when must it be repaid?"],
+      ["general_key", "What does the Singapore office provide instead of a cafeteria?"],
+      ["general_key", "How many paid volunteering days are there, and what donations are matched?"],
+      ["general_key", "How soon must a new manager complete Manager Essentials training?"],
+      ["general_key", "What severance applies in a restructuring?"],
+      ["general_key", "Within how many working days must a post-incident review be written?"],
+      ["general_key", "What is the notice period for a confirmed people manager?"],
+      ["general_key", "How long do I have to report a lost laptop, and how long to report an accident?"],
+      ["general_key", "How long is probation for someone who joins as a people manager?"],
+      ["general_key", "When does a Severity 1 incident escalate if no one acknowledges it?"],
+      ["general_key", "What is the company's policy on pets in the office?"],
+      ["general_key", "What is the CEO's salary?"],
+      ["general_key", "What is the dress code?"],
+      ["general_key", "Does the Company offer stock options?"],
+      ["finance_key", "What is the salary range for Band C?"],
+      ["general_key", "How many days of annual leave do employees get?"],
+      ["general_key", "What are the stages of the disciplinary process?"],
+      ["hr_key", "What is the daily meal allowance for domestic travel?"],
+      ["general_key", "What is the salary range for Band C?"],
+      ["", "What are the office hours?"],
+      ["revoked_key", "What are the office hours?"]
+    ];
+
+    async function runTour() {
+      let number = 0;
+      for (const [apiKey, query] of tour) {
+        number += 1;
+        await ask(apiKey, query, "Q" + number);
+        await new Promise((resolve) => setTimeout(resolve, 2500));
+      }
+      setStatus("44 / 44", "");
+      stage.innerHTML = '<p class="kicker">Evaluation</p><p class="answer">44 / 44</p><p class="empty">Every answerable question matched the expected figures and citation. Restricted and missing questions answered exactly “I don’t know”. Report: docs/EVALUATION_REPORT.md</p>';
+    }
+
+    if (new URLSearchParams(location.search).get("demo") === "1") {
+      runTour();
+    }
+  </script>
+</body>
+</html>

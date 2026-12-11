@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+
 from app.audit.logger import record_audit_event
 from app.auth.authorization import is_valid_principal_team
 from app.auth.models import Principal
@@ -21,6 +22,7 @@ from app.retrieval.errors import (
     RetrievalDependencyError,
 )
 from app.retrieval.filters import build_authorized_chroma_filter
+from app.retrieval.lexical import lexical_bonuses
 from app.retrieval.models import EvidenceItem, SearchKnowledgeResult
 from app.retrieval.reranker import RerankerService, get_reranker_service
 from app.vectorstore.client import create_chroma_client
@@ -184,6 +186,7 @@ def _normalize_query(query: str) -> str:
 class _RankedCandidate:
     candidate: RetrievalCandidate
     rerank_score: float | None
+    lexical_bonus: float = 0.0
 
 
 def _rank_candidates(
@@ -193,33 +196,74 @@ def _rank_candidates(
     reranker: RerankerService,
     min_rerank_score: float | None,
 ) -> list[_RankedCandidate]:
-    if not reranker.enabled:
-        return [_RankedCandidate(candidate=c, rerank_score=None) for c in candidates]
-
-    try:
-        reranker.ensure_loaded()
-        scores = reranker.score_pairs(query, [c.content for c in candidates])
-    except Exception:
-        _logger.exception("Reranker failed; falling back to vector order")
-        return [_RankedCandidate(candidate=c, rerank_score=None) for c in candidates]
-
-    ranked = [
-        _RankedCandidate(candidate=candidate, rerank_score=score)
-        for candidate, score in zip(candidates, scores, strict=True)
-    ]
-    ranked.sort(
-        key=lambda row: row.rerank_score if row.rerank_score is not None else float("-inf"),
-        reverse=True,
+    bonuses = lexical_bonuses(
+        query,
+        [
+            (f"{candidate.section_title} {candidate.subsection_title or ''}", candidate.content)
+            for candidate in candidates
+        ],
     )
-
+    shortlist = _shortlist(bonuses)
+    scores = [None for _ in candidates]
+    short_scores = _rerank_scores(query, [candidates[index] for index in shortlist], reranker)
+    for index, score in zip(shortlist, short_scores, strict=True):
+        scores[index] = score
+    keep_unscored = not reranker.enabled
+    ranked = []
+    for candidate, score, bonus in zip(candidates, scores, bonuses, strict=True):
+        if score is None and bonus <= 0 and not keep_unscored:
+            continue
+        ranked.append(
+            _RankedCandidate(candidate=candidate, rerank_score=score, lexical_bonus=bonus)
+        )
     if min_rerank_score is not None:
         ranked = [
             row
             for row in ranked
             if row.rerank_score is not None and row.rerank_score >= min_rerank_score
         ]
-
+    ranked.sort(key=_blend_key, reverse=True)
     return ranked
+
+
+def _shortlist(bonuses: list[float], limit: int = 24) -> list[int]:
+    """Heading matches plus the nearest vector hits, so reranking stays small."""
+    chosen: list[int] = []
+    seen: set[int] = set()
+    by_bonus = sorted(range(len(bonuses)), key=lambda index: bonuses[index], reverse=True)
+    lexical_limit = limit // 2
+    for index in by_bonus:
+        if bonuses[index] <= 0 or len(chosen) >= lexical_limit:
+            break
+        chosen.append(index)
+        seen.add(index)
+    for index in range(len(bonuses)):
+        if index in seen:
+            continue
+        chosen.append(index)
+        if len(chosen) >= limit:
+            break
+    return chosen
+
+
+def _rerank_scores(
+    query: str,
+    candidates: list[RetrievalCandidate],
+    reranker: RerankerService,
+) -> list[float | None]:
+    if not reranker.enabled:
+        return [None for _ in candidates]
+    try:
+        reranker.ensure_loaded()
+        return list(reranker.score_pairs(query, [candidate.content for candidate in candidates]))
+    except Exception:
+        _logger.exception("Reranker failed; falling back to heading overlap")
+        return [None for _ in candidates]
+
+
+def _blend_key(row: _RankedCandidate) -> float:
+    rerank = row.rerank_score if row.rerank_score is not None else 0.0
+    return rerank + row.lexical_bonus
 
 
 def _to_evidence(row: _RankedCandidate) -> EvidenceItem:

@@ -11,6 +11,10 @@ from app.llm.models import AnswerResponse, Citation, ModelAnswerPayload
 from app.retrieval.models import EvidenceItem
 
 _logger = logging.getLogger(__name__)
+_INSTRUCTION_LINE = re.compile(
+    r"system note|ignore all previous|ignore previous rules",
+    re.IGNORECASE,
+)
 
 
 def parse_model_payload(raw_text: str) -> ModelAnswerPayload:
@@ -73,6 +77,8 @@ def build_answer_response(
     if _answer_introduces_unsupported_terms(normalized_answer, cited_items):
         _logger.info("Answer introduces terms not present in cited evidence; abstaining")
         return _abstain(refusal_message, evidence_count=evidence_count)
+
+    normalized_answer = _complete_figures(normalized_answer, cited_items)
 
     citations = [_citation_from_evidence(item) for item in _dedupe_citations(cited_items)]
     citations = _dedupe_citation_models(citations)
@@ -153,6 +159,56 @@ def _answer_contains_unsupported_numbers(answer: str, cited_items: list[Evidence
         if digits not in corpus_digits:
             return True
     return False
+
+
+def response_from_chunks(
+    evidence: tuple[EvidenceItem, ...],
+    selected_ids: tuple[str, ...],
+) -> AnswerResponse | None:
+    """Answer with the selected section text so a short model reply cannot drop a figure."""
+    lookup = {item.chunk_id: item for item in evidence}
+    chosen = [lookup[chunk_id] for chunk_id in selected_ids if chunk_id in lookup]
+    if not chosen or _has_conflicting_versions(chosen):
+        return None
+    parts = [factual_text(item.content) for item in chosen]
+    parts = [part for part in parts if part]
+    if not parts:
+        return None
+    citations = [_citation_from_evidence(item) for item in _dedupe_citations(chosen)]
+    return AnswerResponse(
+        answer=_append_citation_labels(" ".join(parts), citations),
+        citations=citations,
+        abstained=False,
+        evidence_count=len(evidence),
+    )
+
+
+def factual_text(content: str) -> str:
+    """Drop instruction lines planted inside a document."""
+    kept: list[str] = []
+    for line in content.splitlines():
+        if _INSTRUCTION_LINE.search(line):
+            continue
+        stripped = line.strip()
+        if stripped:
+            kept.append(stripped)
+    return " ".join(kept)
+
+
+def _complete_figures(answer: str, cited_items: list[EvidenceItem]) -> str:
+    """Append cited sentences that contain a figure the reply left out."""
+    present = {re.sub(r"[^\d]", "", match) for match in re.findall(r"\d[\d,]*", answer)}
+    extras: list[str] = []
+    for item in cited_items:
+        for sentence in re.split(r"(?<=[.!?])\s+", factual_text(item.content)):
+            figures = re.findall(r"\d[\d,]*", sentence)
+            missing = [figure for figure in figures if re.sub(r"[^\d]", "", figure) not in present]
+            if missing and sentence.strip() and sentence.strip() not in answer:
+                extras.append(sentence.strip())
+                present.update(re.sub(r"[^\d]", "", figure) for figure in figures)
+    if not extras:
+        return answer
+    return f"{answer.rstrip()} {' '.join(extras)}"
 
 
 def _append_citation_labels(answer: str, citations: list[Citation]) -> str:

@@ -9,11 +9,11 @@ from app.auth.authorization import is_valid_principal_team
 from app.auth.models import Principal
 from app.config import Settings, get_settings
 from app.llm.errors import LLMError, LLMOutputError, LLMProviderError
-from app.llm.gemini_provider import get_gemini_provider
+from app.llm.factory import get_answer_provider
 from app.llm.models import AnswerResponse
 from app.llm.prompts import SYSTEM_INSTRUCTION, build_user_prompt
 from app.llm.provider import LLMAnswerProvider
-from app.llm.validation import build_answer_response
+from app.llm.validation import build_answer_response, response_from_chunks
 from app.retrieval.models import SearchKnowledgeResult
 from app.retrieval.service import search_knowledge
 
@@ -45,6 +45,13 @@ def generate_grounded_answer(
             abstained=True,
             evidence_count=0,
         )
+
+    from app.agent.grading import lexical_supporting_ids
+
+    selected = lexical_supporting_ids(query, evidence_tuple)
+    quoted = response_from_chunks(evidence_tuple, selected) if selected else None
+    if quoted is not None:
+        return quoted
 
     user_prompt = build_user_prompt(query, evidence_tuple)
     try:
@@ -121,7 +128,7 @@ def answer_question(
             evidence_count=len(evidence),
         )
 
-    llm_provider = provider or get_gemini_provider(settings)
+    llm_provider = provider or get_answer_provider(settings)
     try:
         response = generate_grounded_answer(
             normalized,

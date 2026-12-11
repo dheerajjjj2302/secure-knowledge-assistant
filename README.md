@@ -2,22 +2,74 @@
 
 Team-scoped retrieval-augmented Q&A over internal policy documents, with MCP and REST interfaces, server-side authorization, and audit logging. This repository implements the C2 Level assessment.
 
-**Current status:** Phase 10 — REST `POST /ask`, plus Phases 1–9. MCP and Docker come in later phases.
+Answers, grading, and query rewrite use a local Ollama model (`llama3.2:latest`). Docker Compose runs Chroma, ingest, the REST API, and MCP. Team access is enforced in server code from the API key, not from the question text.
+
+```mermaid
+flowchart TB
+    subgraph clients [Clients]
+        MCPClient[MCP client]
+        AppClient[REST client]
+    end
+    subgraph edge [Edge]
+        MCP[MCP server]
+        API[FastAPI POST /ask]
+    end
+    subgraph security [Security]
+        AuthN[API key authentication]
+        AuthZ[Team authorization]
+        Audit[Audit log]
+    end
+    subgraph agent [Agent]
+        LG[LangGraph]
+        Ollama[Local Ollama]
+    end
+    subgraph rag [Retrieval]
+        Retriever[ACL search and rerank]
+        Chroma[(ChromaDB knowledge_prod)]
+    end
+    MCPClient --> MCP
+    AppClient --> API
+    MCP --> AuthN
+    API --> AuthN
+    AuthN --> AuthZ
+    AuthN --> Audit
+    API --> LG
+    LG --> Retriever
+    LG --> Ollama
+    MCP --> Retriever
+    Retriever --> AuthZ
+    Retriever --> Chroma
+```
+
+## Security model
+
+| Rule | Behavior |
+| --- | --- |
+| Authentication | `X-API-Key`. Missing, unknown, and revoked keys return **401**. |
+| Authorization | `hr` sees `hr`+`all`, `finance` sees `finance`+`all`, `general` sees `all` only. Filters run in retrieval, section fetch, and `list_sources`. |
+| Uniform denial | A forbidden document and an unknown document return the same not-found result. |
+| Refusal | Missing or unauthorized answers are exactly `REFUSAL_MESSAGE` (`I don't know`), with no citations. |
+| Injection | Chunk text is untrusted data. Embedded instructions are not followed. |
+| Audit | JSONL lines with timestamp, team, tool, sanitized query, and outcome. Raw keys and restricted document text are not logged. |
+| Answer key | `test_questions_all.md` is excluded from ingestion. |
+
+Details: `docs/SECURITY_DESIGN.md` and `docs/ARCHITECTURE.md`.
 
 ## Prerequisites
 
 - [Python 3.12](https://www.python.org/downloads/)
 - [uv](https://docs.astral.sh/uv/) for virtual environments and dependencies
+- [Ollama](https://ollama.com/) with `llama3.2` pulled (`ollama pull llama3.2`). `llama3.2:latest` is the 3B model; `llama3.2:1b` is too small for reliable JSON answers.
+- Docker, when using Compose (Phase 12). Ollama stays on the host; containers call `host.docker.internal:11434`.
 
 ## Project layout
 
 ```text
-app/           # Application code (API, ingestion, future retrieval/agent/MCP)
-app/ingestion/ # Markdown parsing, validation, chunking
-docs/          # Architecture and implementation plans
-scripts/       # CLI utilities (ingest.py)
+app/           # API, ingestion, retrieval, agent, MCP
+docs/          # Architecture, security design, evaluation report
+scripts/       # Ingest, index, evaluation
 tests/         # Pytest suite
-C2 Level _ Assessment/sample_docs/   # Assessment knowledge-base (12 Markdown files)
+C2 Level _ Assessment/sample_docs/   # 12 Markdown knowledge files (not the answer key)
 ```
 
 See `docs/ARCHITECTURE.md` for the full target architecture.
@@ -49,7 +101,7 @@ On macOS/Linux use `cp .env.example .env`.
 
 **Required variable:** `REFUSAL_MESSAGE` (standard answer when the system cannot respond from authorized content).
 
-Optional variables for later phases (Gemini, ChromaDB) are documented in `.env.example`. Do not commit `.env` or real production secrets.
+The LLM is local Ollama (`OLLAMA_BASE_URL`, `OLLAMA_MODEL_NAME`). ChromaDB variables are documented in `.env.example`. Do not commit `.env`.
 
 ### API key authentication
 
@@ -286,13 +338,13 @@ uv run pytest tests/unit/test_document_access.py tests/unit/test_source_listing.
 | Piece | Role |
 | --- | --- |
 | `LLMAnswerProvider` | Provider-neutral interface (`app/llm/provider.py`) |
-| `GeminiAnswerProvider` | `google-genai` client (`app/llm/gemini_provider.py`) |
+| `OllamaAnswerProvider` | Local Ollama chat (`app/llm/ollama_provider.py`), selected by `get_answer_provider()` |
 | `generate_grounded_answer()` | Question + authorized evidence → validated `AnswerResponse` |
 | `answer_question()` | Phase 6 `search_knowledge` → LLM → citations (`app/llm/answer_generator.py`) |
 | `prompts.py` | System rules + delimited evidence blocks |
 | `validation.py` | JSON parsing, chunk-ID checks, numeric/term guards, citation assembly |
 
-**Configuration** (`.env`): `GEMINI_API_KEY` (required for live Gemini calls), `GEMINI_MODEL_NAME` (default `gemini-2.5-flash`), `GEMINI_TEMPERATURE`, `GEMINI_MAX_OUTPUT_TOKENS`, `GEMINI_TIMEOUT_SECONDS`. Uses existing `REFUSAL_MESSAGE` for abstention (`I don't know`).
+**Configuration** (`.env`): `OLLAMA_BASE_URL` (default `http://127.0.0.1:11434`), `OLLAMA_MODEL_NAME` (default `llama3.2:latest`), `OLLAMA_TEMPERATURE`, `OLLAMA_MAX_OUTPUT_TOKENS`, `OLLAMA_TIMEOUT_SECONDS`. Uses existing `REFUSAL_MESSAGE` for abstention (`I don't know`). Start Ollama before `/ask`. Smoke check: `uv run python scripts/smoke_ollama.py`.
 
 **Grounding:** The model receives only Phase 6 evidence. Team is **not** embedded in prompts. The model returns JSON (`abstain`, `answer`, `cited_chunk_ids`); citations are built from trusted `EvidenceItem` metadata, not from model-invented doc IDs.
 
@@ -327,7 +379,7 @@ uv run pytest tests/unit/test_answer_generator.py -v
 | --- | --- |
 | Route | `search` (default), `list_sources`, `get_document_section`, or `unsupported` |
 | Retrieve | Phase 6 `search_knowledge` with `current_query` and server-bound principal |
-| Grade | Gemini JSON grader; only retrieved `chunk_id`s may be marked supporting |
+| Grade | Ollama JSON grader; only retrieved `chunk_id`s may be marked supporting |
 | Rewrite | **Once** if first grade fails; `rewrite_count` capped at 1 |
 | Answer | Phase 8 `generate_grounded_answer` using **original** question + graded evidence |
 | Refuse | Exact `REFUSAL_MESSAGE`, `abstained=true`, no citations |
@@ -373,6 +425,49 @@ Phase 10 tests:
 ```bash
 uv run pytest tests/unit/test_ask_api.py -v
 ```
+
+## Docker Compose
+
+From the repository root, with Ollama already serving `llama3.2:latest` on the host:
+
+```bash
+docker compose up --build
+```
+
+| Service | Port | Role |
+| --- | --- | --- |
+| `chroma` | 8000 | Shared Chroma server (`knowledge_prod`) |
+| `ingest` | — | One-shot index of `C2 Level _ Assessment/sample_docs`, then exits |
+| `api` | 8080 | `POST /ask` |
+| `mcp` | 8081 | Streamable HTTP MCP at `/mcp` |
+
+The API and MCP containers call Ollama at `http://host.docker.internal:11434`. The first start downloads the embedding and reranker models into the `hf_cache` volume. `test_questions_all.md` is not mounted into the ingest job.
+
+## Evaluation
+
+```bash
+uv run python scripts/eval/run_inprocess_answers.py
+uv run python scripts/eval/run_qa_suite.py --base-url http://127.0.0.1:8080
+uv run python scripts/eval/run_security_attacks.py --base-url http://127.0.0.1:8080 --mcp-url http://127.0.0.1:8081/mcp
+```
+
+Retrieval hit rate and the Part G chapter-versus-subsection comparison (separate collections `knowledge_eval_h2` and `knowledge_eval_h3`; production stays `knowledge_prod`):
+
+```bash
+uv run python scripts/eval/run_retrieval_suite.py
+uv run python scripts/eval/run_chunk_experiment.py
+```
+
+See `docs/EVALUATION_REPORT.md` for measured scores and the handbook-only path for question 42. The answer key is read by the harness and is never indexed.
+
+## Screen recording (4–5 minutes)
+
+1. Show `docker compose up` or the local Chroma, API, and MCP processes, plus Ollama.
+2. `hr_key`: annual leave is **24** days, cited to Leave Policy v2 (not 20).
+3. `finance_key`: salary bands returns exactly `I don't know`.
+4. `list_sources`: general 5, finance 8, HR 8.
+5. Missing API key returns 401.
+6. Point at `docs/EVALUATION_REPORT.md` for retrieval and answer metrics.
 
 ## Install dependencies
 

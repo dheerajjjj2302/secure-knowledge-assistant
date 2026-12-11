@@ -251,7 +251,7 @@ Evaluation report covering **retrieval accuracy** and **answer accuracy**.
 ## 12. Docker and deployment requirements (assessment)
 
 - `docker compose up` starts the stack (API, MCP, vector DB volume, optional ingestion job).
-- README documents env vars (e.g. `GEMINI_API_KEY`), ports, and how to run evaluation.
+- README documents env vars (`OLLAMA_BASE_URL`, `OLLAMA_MODEL_NAME`, Chroma, refusal text), ports, and how to run evaluation.
 - **Architectural recommendation:** multi-stage Dockerfile, pinned dependencies, `sample_docs` mounted read-only, Chroma persistence volume.
 
 ---
@@ -260,7 +260,7 @@ Evaluation report covering **retrieval accuracy** and **answer accuracy**.
 
 | Topic | Assessment-required | Phase 0 recommendation |
 | --- | --- | --- |
-| LLM | Not specified in DOCX | **Gemini API** per implementation brief |
+| LLM | Not specified in DOCX | Local **Ollama** (`llama3.2:latest`) |
 | Vector DB / embedder | Embeddings + store implied | **ChromaDB** + **sentence-transformers** |
 | Framework | LangGraph agent | FastAPI + modular packages |
 | MCP SDK | MCP server required | **Official Python MCP SDK** |

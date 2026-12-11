@@ -6,6 +6,17 @@ from app.config import clear_settings_cache, get_settings
 from app.main import create_app
 
 
+def test_demo_page_is_served() -> None:
+    clear_settings_cache()
+    client = TestClient(create_app())
+
+    response = client.get("/")
+
+    assert response.status_code == 200
+    assert "Secure Knowledge Assistant" in response.text
+    assert "POST /ask" in response.text
+
+
 def test_health_returns_200() -> None:
     clear_settings_cache()
     client = TestClient(create_app())

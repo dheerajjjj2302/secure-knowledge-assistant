@@ -1,0 +1,15 @@
+.git
+.venv
+venv
+.chroma-data
+chroma_data
+logs
+reports
+__pycache__
+.pytest_cache
+.ruff_cache
+.mypy_cache
+.env
+tests
+docs
+*.pyc
